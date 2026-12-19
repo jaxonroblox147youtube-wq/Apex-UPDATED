@@ -1,4 +1,4 @@
-import express, { type Express } from "express";
+import express, { type Express, type Request, type Response } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import session from "express-session";
@@ -49,6 +49,13 @@ app.use(
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+const healthHandler = (_req: Request, res: Response) => {
+  res.status(200).send("OK");
+};
+
+app.route("/").get(healthHandler).head(healthHandler);
+app.route("/health").get(healthHandler).head(healthHandler);
 
 app.use("/api", router);
 

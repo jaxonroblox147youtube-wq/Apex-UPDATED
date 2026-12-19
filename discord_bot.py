@@ -29,6 +29,8 @@ TICKET_SETTINGS_FILE  = "ticket_settings.json"
 _WORKSPACE_DIR = os.path.dirname(os.path.abspath(__file__))
 APPLICATIONS_FILE     = os.path.join(_WORKSPACE_DIR, "applications.json")
 APPLICATION_SUBMISSIONS_FILE = os.path.join(_WORKSPACE_DIR, "application_submissions.json")
+RULES_POSTS_FILE = os.path.join(_WORKSPACE_DIR, "rules_posts.json")
+RULES_DATA_FILE = os.path.join(_WORKSPACE_DIR, "rules_data.json")
 
 BOT_START_TIME = None
 
@@ -44,6 +46,14 @@ def load_json(path):
 def save_json(path, data):
     with open(path, "w") as f:
         json.dump(data, f)
+
+def load_rules_data():
+    data = load_json(RULES_DATA_FILE)
+    data.setdefault("reports", {})
+    data.setdefault("warnings", {})
+    return data
+
+_rules_state_lock = asyncio.Lock()
 
 welcome_channels = load_json(WELCOME_FILE)
 warnings_data    = load_json(WARNINGS_FILE)
@@ -82,6 +92,17 @@ class MyBot(commands.Bot):
                 self.add_view(ApplicationPanelView(application["id"]))
         for submission in load_json(APPLICATION_SUBMISSIONS_FILE).values():
             self.add_view(ApplicationReviewView(submission["id"]))
+        for message_id, post in load_json(RULES_POSTS_FILE).items():
+            self.add_view(
+                RulesPostView(int(post["owner_id"])),
+                message_id=int(message_id),
+            )
+        for report_id, report in load_rules_data()["reports"].items():
+            if report.get("status") == "pending" and report.get("owner_message_id"):
+                self.add_view(
+                    RuleDecisionView(report_id, report),
+                    message_id=int(report["owner_message_id"]),
+                )
 
 bot = MyBot()
 
@@ -259,6 +280,297 @@ async def require_guild_context(interaction: discord.Interaction) -> bool:
         )
         return False
     return True
+
+def _base36(value: int) -> str:
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if value == 0:
+        return "0"
+    result = ""
+    while value:
+        value, remainder = divmod(value, 36)
+        result = digits[remainder] + result
+    return result
+
+def _rule_decision_custom_id(action: str, report: dict) -> str:
+    return ":".join((
+        f"r{action}",
+        _base36(report["owner_id"]),
+        _base36(report["reporter_id"]),
+        str(report["rule_number"]),
+        _base36(report["channel_id"]),
+        _base36(report["source_message_id"]),
+        report["offender_name"],
+    ))
+
+class RulesPostView(discord.ui.View):
+    def __init__(self, owner_id: int):
+        super().__init__(timeout=None)
+        self.owner_id = owner_id
+        self.report_button.custom_id = f"rules_report:{owner_id}"
+
+    @discord.ui.button(
+        label="Report Rule Break",
+        style=discord.ButtonStyle.danger,
+        custom_id="rules_report",
+    )
+    async def report_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.channel_id is None or interaction.message is None:
+            await interaction.response.send_message(
+                "I couldn't identify the rules message for this report.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_modal(
+            RuleBreakReportModal(
+                owner_id=self.owner_id,
+                channel_id=interaction.channel_id,
+                source_message_id=interaction.message.id,
+                guild_id=interaction.guild_id,
+            )
+        )
+
+class RuleBreakReportModal(discord.ui.Modal, title="Report a Rule Break"):
+    offender_name = discord.ui.TextInput(
+        label="Who broke the rule?",
+        placeholder="Name of the person",
+        max_length=32,
+    )
+    rule_number = discord.ui.TextInput(
+        label="Which rule number was broken?",
+        placeholder="For example: 2",
+        max_length=4,
+    )
+    details = discord.ui.TextInput(
+        label="Brief details",
+        style=discord.TextStyle.paragraph,
+        max_length=1000,
+    )
+
+    def __init__(self, owner_id: int, channel_id: int, source_message_id: int, guild_id: int | None):
+        super().__init__()
+        self.owner_id = owner_id
+        self.channel_id = channel_id
+        self.source_message_id = source_message_id
+        self.guild_id = guild_id
+
+    async def on_submit(self, interaction: discord.Interaction):
+        offender_name = self.offender_name.value.strip()
+        rule_value = self.rule_number.value.strip()
+        if (
+            not offender_name
+            or not offender_name.isprintable()
+            or not rule_value.isdecimal()
+            or not 1 <= int(rule_value) <= 9999
+        ):
+            await interaction.response.send_message(
+                "Enter a person's name and a rule number from 1 to 9999.",
+                ephemeral=True,
+            )
+            return
+
+        report = {
+            "owner_id": self.owner_id,
+            "reporter_id": interaction.user.id,
+            "reporter_name": str(interaction.user),
+            "offender_name": offender_name,
+            "rule_number": int(rule_value),
+            "details": self.details.value.strip(),
+            "channel_id": self.channel_id,
+            "source_message_id": self.source_message_id,
+            "guild_id": self.guild_id,
+            "status": "pending",
+            "created_at": datetime.datetime.utcnow().isoformat(),
+        }
+        approve_id = _rule_decision_custom_id("a", report)
+        deny_id = _rule_decision_custom_id("d", report)
+        if max(
+            len(approve_id.encode("utf-8")),
+            len(deny_id.encode("utf-8")),
+        ) > 100:
+            await interaction.response.send_message(
+                "The report details exceed Discord's button data limit. Please shorten the person's name.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        report_id = uuid.uuid4().hex
+        async with _rules_state_lock:
+            data = load_rules_data()
+            data["reports"][report_id] = report
+            save_json(RULES_DATA_FILE, data)
+
+        source = (
+            f"https://discord.com/channels/{self.guild_id}/{self.channel_id}/{self.source_message_id}"
+            if self.guild_id
+            else f"Direct message channel `{self.channel_id}`"
+        )
+        embed = discord.Embed(
+            title="Rule Break Report",
+            description=f"**Reporter:** <@{report['reporter_id']}>\n**Source:** {source}",
+            color=discord.Color.orange(),
+            timestamp=datetime.datetime.utcnow(),
+        )
+        embed.add_field(name="Person reported", value=offender_name, inline=True)
+        embed.add_field(name="Rule number", value=str(report["rule_number"]), inline=True)
+        embed.add_field(name="Details", value=report["details"] or "(No details provided)", inline=False)
+        embed.set_footer(text=f"Report ID: {report_id}")
+        owner = bot.get_user(self.owner_id)
+
+        try:
+            if owner is None:
+                owner = await bot.fetch_user(self.owner_id)
+            message = await owner.send(embed=embed, view=RuleDecisionView(report_id, report))
+        except discord.HTTPException as error:
+            print(f"Could not deliver rule report {report_id} to owner {self.owner_id}: {error}")
+            async with _rules_state_lock:
+                data = load_rules_data()
+                data["reports"][report_id]["status"] = "undeliverable"
+                save_json(RULES_DATA_FILE, data)
+            await interaction.followup.send(
+                "I couldn't DM the rule owner, so the report was not delivered.",
+                ephemeral=True,
+            )
+            return
+
+        async with _rules_state_lock:
+            data = load_rules_data()
+            data["reports"][report_id]["owner_message_id"] = message.id
+            save_json(RULES_DATA_FILE, data)
+        await interaction.followup.send("Your report was sent to the rule owner.", ephemeral=True)
+
+class RuleDecisionView(discord.ui.View):
+    def __init__(self, report_id: str, report: dict):
+        super().__init__(timeout=None)
+        self.report_id = report_id
+        self.report = report
+        self.approve_button.custom_id = _rule_decision_custom_id("a", report)
+        self.deny_button.custom_id = _rule_decision_custom_id("d", report)
+
+    async def _decide(self, interaction: discord.Interaction, approved: bool):
+        if interaction.user.id != self.report["owner_id"]:
+            await interaction.response.send_message(
+                "Only the rule owner can review this report.",
+                ephemeral=True,
+            )
+            return
+
+        status = "approved" if approved else "denied"
+        async with _rules_state_lock:
+            data = load_rules_data()
+            report = data["reports"].get(self.report_id)
+            if not report:
+                await interaction.response.send_message(
+                    "This report is no longer available.",
+                    ephemeral=True,
+                )
+                return
+            if report.get("status") != "pending":
+                await interaction.response.send_message(
+                    f"This report was already {report.get('status', 'reviewed')}.",
+                    ephemeral=True,
+                )
+                return
+
+            report["status"] = status
+            report["decided_at"] = datetime.datetime.utcnow().isoformat()
+            if approved:
+                scope = str(report["guild_id"] or f"owner:{report['owner_id']}")
+                warning_key = f"{scope}:{report['offender_name'].casefold()}"
+                warning = data["warnings"].setdefault(
+                    warning_key,
+                    {"offender_name": report["offender_name"], "count": 0},
+                )
+                warning["count"] += 1
+                warning_count = warning["count"]
+            else:
+                warning_count = 0
+            save_json(RULES_DATA_FILE, data)
+
+        for child in self.children:
+            child.disabled = True
+        decision_message = f"Rule report {status} by {interaction.user.mention}."
+        try:
+            await interaction.response.edit_message(content=decision_message, view=self)
+        except discord.HTTPException as error:
+            print(f"Could not update decision message for report {self.report_id}: {error}")
+
+        reporter = bot.get_user(report["reporter_id"])
+        if reporter is None:
+            try:
+                reporter = await bot.fetch_user(report["reporter_id"])
+            except discord.HTTPException as error:
+                print(f"Could not find reporter {report['reporter_id']} for report {self.report_id}: {error}")
+                reporter = None
+
+        if approved:
+            warning_embed = discord.Embed(
+                title="⚠️ Rule Warning",
+                description=(
+                    f"**{report['offender_name']}** has received warning **#{warning_count}** "
+                    f"for breaking rule **{report['rule_number']}**."
+                ),
+                color=discord.Color.orange(),
+                timestamp=datetime.datetime.utcnow(),
+            )
+            warning_embed.add_field(
+                name="Details",
+                value=report["details"] or "(No details provided)",
+                inline=False,
+            )
+            warning_embed.set_footer(text=f"Report ID: {self.report_id}")
+            try:
+                channel = bot.get_channel(report["channel_id"]) or await bot.fetch_channel(report["channel_id"])
+                await channel.send(
+                    embed=warning_embed,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException as error:
+                print(f"Could not post warning for report {self.report_id} in channel {report['channel_id']}: {error}")
+                if reporter is not None:
+                    try:
+                        await reporter.send(embed=warning_embed)
+                    except discord.HTTPException as dm_error:
+                        print(f"Could not DM warning fallback for report {self.report_id}: {dm_error}")
+                if interaction.message is not None:
+                    try:
+                        await interaction.message.edit(
+                            content=f"{decision_message}\nWarning recorded, but not posted in the original channel.",
+                            view=self,
+                        )
+                    except discord.HTTPException as edit_error:
+                        print(f"Could not show warning fallback for report {self.report_id}: {edit_error}")
+
+        if reporter is not None:
+            decision_text = "approved" if approved else "denied"
+            try:
+                await reporter.send(f"Your rule-break report was **{decision_text}** by the rule owner.")
+            except discord.HTTPException as error:
+                print(f"Could not notify reporter {report['reporter_id']} for report {self.report_id}: {error}")
+                if interaction.message is not None:
+                    try:
+                        await interaction.message.edit(
+                            content=f"{decision_message}\nI couldn't DM the reporter.",
+                            view=self,
+                        )
+                    except discord.HTTPException as edit_error:
+                        print(f"Could not show reporter notification failure for report {self.report_id}: {edit_error}")
+
+    @discord.ui.button(
+        label="Approve & Warn",
+        style=discord.ButtonStyle.success,
+        custom_id="rules_approve",
+    )
+    async def approve_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._decide(interaction, approved=True)
+
+    @discord.ui.button(
+        label="Deny",
+        style=discord.ButtonStyle.secondary,
+        custom_id="rules_deny",
+    )
+    async def deny_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._decide(interaction, approved=False)
 
 # ── /deploy-rules ─────────────────────────────────────────────────────────────
 _DEPLOY_RULES = [{"name": "Hate Filter", "keywords": ["nigger", "nigga", "faggot"]}] # Abbreviated for space
@@ -519,6 +831,66 @@ async def botinfo(interaction: discord.Interaction):
     embed.add_field(name="Commands", value="30+", inline=True)
     embed.set_thumbnail(url=bot.user.display_avatar.url)
     await interaction.response.send_message(embed=embed)
+
+@bot.tree.command(name="rules", description="Post server rules with a rule-break reporting button")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+@app_commands.describe(rules_text="Rules separated by | or new lines")
+async def rules(interaction: discord.Interaction, rules_text: str):
+    rules_list = [rule.strip() for rule in re.split(r"[|\r\n]+", rules_text) if rule.strip()]
+    if not rules_list:
+        await interaction.response.send_message(
+            "Enter at least one rule, separated by `|` or new lines.",
+            ephemeral=True,
+        )
+        return
+
+    description = "\n".join(
+        f"• **{number}.** {rule}"
+        for number, rule in enumerate(rules_list, start=1)
+    )
+    if len(description) > 4096:
+        await interaction.response.send_message(
+            "The formatted rules are too long for one embed. Shorten the text and try again.",
+            ephemeral=True,
+        )
+        return
+    if interaction.channel_id is None:
+        await interaction.response.send_message(
+            "I couldn't identify a channel in which to post the rules.",
+            ephemeral=True,
+        )
+        return
+
+    embed = discord.Embed(
+        title="📜 Rules",
+        description=description,
+        color=discord.Color.blurple(),
+    )
+    embed.set_footer(text="Use the button below to report a rule break.")
+    view = RulesPostView(interaction.user.id)
+    await interaction.response.send_message(embed=embed, view=view)
+    message = await interaction.original_response()
+
+    posts = load_json(RULES_POSTS_FILE)
+    posts[str(message.id)] = {"owner_id": interaction.user.id}
+    try:
+        save_json(RULES_POSTS_FILE, posts)
+    except OSError as error:
+        print(f"Could not persist rules button for message {message.id}: {error}")
+        await interaction.followup.send(
+            "The rules were posted, but I couldn't save the button registration for a bot restart.",
+            ephemeral=True,
+        )
+
+    try:
+        await message.pin()
+    except (discord.Forbidden, discord.HTTPException) as error:
+        print(f"Could not pin rules message {message.id}: {error}")
+        await interaction.followup.send(
+            "The rules were posted, but I couldn't pin the message.",
+            ephemeral=True,
+        )
 
 # ═════════════════════════════════════════════════════════════════════════════
 # SECTION 2 — INFO

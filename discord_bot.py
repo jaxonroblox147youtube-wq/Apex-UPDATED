@@ -5,6 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 import datetime
 import asyncio
+import threading
 import aiohttp
 import discord
 import string
@@ -12,6 +13,7 @@ import urllib.parse
 import time as _time
 import uuid
 import io
+from flask import Flask
 from discord import app_commands
 from discord.ext import commands, tasks
 
@@ -27,67 +29,6 @@ TICKET_SETTINGS_FILE  = "ticket_settings.json"
 _WORKSPACE_DIR = os.path.dirname(os.path.abspath(__file__))
 APPLICATIONS_FILE     = os.path.join(_WORKSPACE_DIR, "applications.json")
 APPLICATION_SUBMISSIONS_FILE = os.path.join(_WORKSPACE_DIR, "application_submissions.json")
-# ── MongoDB Global Intercept Wrapper ──────────────────────────────────────────
-import json
-import logging
-from pymongo import MongoClient
-
-# 1. Connect using the link you securely configured in Render
-try:
-    _mongo_client = MongoClient(os.environ.get("MONGO_URI"), serverSelectionTimeoutMS=5000)
-    _mongo_db = _mongo_client["ApexBotData"]
-    _mongo_collection = _mongo_db["cloud_json_files"]
-    print("✨ MongoDB Cloud Connected! Overriding local file operations safely.")
-except Exception as e:
-    print(f"❌ Failed to connect to MongoDB: {e}. Falling back to temporary local storage.")
-    _mongo_collection = None
-
-# 2. Intercept and override the native open() function globally for JSON files
-_original_open = open
-
-class CloudFileWrapper:
-    def __init__(self, filename, mode):
-        self.filename = os.path.basename(filename)
-        self.mode = mode
-        self.data_buffer = ""
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        if "w" in self.mode and _mongo_collection is not None:
-            try:
-                parsed_json = json.loads(self.data_buffer)
-                _mongo_collection.update_one(
-                    {"filename": self.filename},
-                    {"$set": {"data": parsed_json}},
-                    upsert=True
-                )
-            except Exception as e:
-                logging.error(f"MongoDB write crash on {self.filename}: {e}")
-        return False
-
-    def read(self):
-        if _mongo_collection is not None:
-            cloud_record = _mongo_collection.find_one({"filename": self.filename})
-            if cloud_record and "data" in cloud_record:
-                return json.dumps(cloud_record["data"])
-
-        # Fallback to local file if the cloud record doesn't exist yet
-        if os.path.exists(self.filename):
-            with _original_open(self.filename, "r", encoding="utf-8") as f:
-                return f.read()
-        return "{}"
-
-    def write(self, string_data):
-        self.data_buffer += string_data
-
-def open(file, mode="r", *args, **kwargs):
-    filename_str = str(file)
-    if filename_str.endswith(".json") and _mongo_collection is not None:
-        return CloudFileWrapper(filename_str, mode)
-    return _original_open(file, mode, *args, **kwargs)
-# ──────────────────────────────────────────────────────────────────────────────
 
 BOT_START_TIME = None
 
@@ -2825,26 +2766,28 @@ async def on_message(message: discord.Message):
     await bot.process_commands(message)
 
 # ── Keep-alive web server (for Uptime Robot) ──────────────────────────────────
-from aiohttp import web as aio_web
+flask_app = Flask(__name__)
 
-async def _handle_ping(request):
-    return aio_web.Response(text="OK", status=200)
+@flask_app.route("/", methods=["GET", "HEAD"])
+@flask_app.route("/health", methods=["GET", "HEAD"])
+def health_check():
+    return "OK", 200
 
-async def start_keep_alive():
+def start_keep_alive():
     port = int(os.environ.get("PORT", 5000))
-    app = aio_web.Application()
-    app.router.add_get("/", _handle_ping, allow_head=True)
-    app.router.add_get("/health", _handle_ping, allow_head=True)
-    app.router.add_get("/ping", _handle_ping, allow_head=True)
-    runner = aio_web.AppRunner(app)
-    await runner.setup()
-    site = aio_web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-    print(f"Keep-alive server running on port {port}")
-
-def _report_keep_alive_error(task):
-    if not task.cancelled() and (error := task.exception()) is not None:
-        print(f"Keep-alive server failed: {error}")
+    server_thread = threading.Thread(
+        target=flask_app.run,
+        kwargs={
+            "host": "0.0.0.0",
+            "port": port,
+            "debug": False,
+            "use_reloader": False,
+        },
+        daemon=True,
+        name="flask-health-server",
+    )
+    server_thread.start()
+    print(f"Keep-alive server starting on port {port}")
 
 # ── FINAL RUN (ONLY ONE RUN CALL) ─────────────────────────────────────────────
 async def main():
@@ -2853,8 +2796,7 @@ async def main():
         print("ERROR: DISCORD_TOKEN not set")
         return
     if not os.environ.get("APEX_MANAGED_BY_API"):
-        keep_alive_task = asyncio.create_task(start_keep_alive())
-        keep_alive_task.add_done_callback(_report_keep_alive_error)
+        start_keep_alive()
     await bot.start(token)
 
 if __name__ == "__main__" or os.environ.get("DISCORD_TOKEN"):

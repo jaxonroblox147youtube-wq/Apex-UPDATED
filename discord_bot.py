@@ -2831,15 +2831,20 @@ async def _handle_ping(request):
     return aio_web.Response(text="OK", status=200)
 
 async def start_keep_alive():
-    port = 5000
+    port = int(os.environ.get("PORT", 5000))
     app = aio_web.Application()
-    app.router.add_get("/", _handle_ping)
-    app.router.add_get("/ping", _handle_ping)
+    app.router.add_get("/", _handle_ping, allow_head=True)
+    app.router.add_get("/health", _handle_ping, allow_head=True)
+    app.router.add_get("/ping", _handle_ping, allow_head=True)
     runner = aio_web.AppRunner(app)
     await runner.setup()
     site = aio_web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
     print(f"Keep-alive server running on port {port}")
+
+def _report_keep_alive_error(task):
+    if not task.cancelled() and (error := task.exception()) is not None:
+        print(f"Keep-alive server failed: {error}")
 
 # ── FINAL RUN (ONLY ONE RUN CALL) ─────────────────────────────────────────────
 async def main():
@@ -2848,7 +2853,8 @@ async def main():
         print("ERROR: DISCORD_TOKEN not set")
         return
     if not os.environ.get("APEX_MANAGED_BY_API"):
-        await start_keep_alive()
+        keep_alive_task = asyncio.create_task(start_keep_alive())
+        keep_alive_task.add_done_callback(_report_keep_alive_error)
     await bot.start(token)
 
 if __name__ == "__main__" or os.environ.get("DISCORD_TOKEN"):

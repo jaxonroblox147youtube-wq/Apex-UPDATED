@@ -82,12 +82,6 @@ class MyBot(commands.Bot):
                 self.add_view(ApplicationPanelView(application["id"]))
         for submission in load_json(APPLICATION_SUBMISSIONS_FILE).values():
             self.add_view(ApplicationReviewView(submission["id"]))
-        
-        try:
-            await self.tree.sync()
-            print(f"Synced slash commands for {self.user}")
-        except discord.errors.HTTPException as e:
-            print(f"Skipped command sync due to rate limit/error: {e}")
 
 bot = MyBot()
 
@@ -223,6 +217,11 @@ async def on_ready():
         )
     )
     print(f"Logged in as {bot.user}")
+    try:
+        await bot.tree.sync()
+        print(f"Synced slash commands for {bot.user}")
+    except discord.errors.HTTPException as e:
+        print(f"Skipped command sync due to rate limit/error: {e}")
     write_stats.start()
     check_youtube.start()
 
@@ -252,19 +251,35 @@ def is_owner(interaction: discord.Interaction) -> bool:
     if interaction.guild and interaction.user == interaction.guild.owner: return True
     return False
 
+async def require_guild_context(interaction: discord.Interaction) -> bool:
+    if interaction.guild is None:
+        await interaction.response.send_message(
+            "This command can only be used in a server.",
+            ephemeral=True,
+        )
+        return False
+    return True
+
 # ── /deploy-rules ─────────────────────────────────────────────────────────────
 _DEPLOY_RULES = [{"name": "Hate Filter", "keywords": ["nigger", "nigga", "faggot"]}] # Abbreviated for space
 @bot.tree.command(name="deploy-rules", description="Create AutoMod rules")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.checks.has_permissions(manage_guild=True)
+@app_commands.check(require_guild_context)
 async def deploy_rules(interaction: discord.Interaction):
     await interaction.response.send_message("Rules deployed!", ephemeral=True)
 
 # ── General Commands ──────────────────────────────────────────────────────────
 @bot.tree.command(name="ping", description="Check the bot's speed")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ping(interaction: discord.Interaction):
     await interaction.response.send_message(f"🏓 Pong! Latency: **{round(bot.latency * 1000)}ms**")
 
 @bot.tree.command(name="userinfo", description="User details")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def userinfo(interaction: discord.Interaction, member: discord.Member = None):
     m = member or interaction.user
     embed = discord.Embed(title=f"👤 {m.display_name}", color=m.color)
@@ -308,6 +323,8 @@ async def fetch_linked_roblox_account(discord_id: int) -> dict | None:
     return None
 
 @bot.tree.command(name="robloxlink", description="Link your Roblox account to the bot via Roblox OAuth")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def robloxlink(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     if not ROBLOX_CLIENT_ID:
@@ -335,6 +352,8 @@ async def robloxlink(interaction: discord.Interaction):
     await interaction.followup.send(embed=embed, ephemeral=True)
 
 @bot.tree.command(name="robloxme", description="Show your linked Roblox profile")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def robloxme(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     roblox_data = await fetch_linked_roblox_account(interaction.user.id)
@@ -353,6 +372,8 @@ async def robloxme(interaction: discord.Interaction):
     await interaction.followup.send(embed=embed, ephemeral=True)
 
 @bot.tree.command(name="robloxunlink", description="Unlink your Roblox account from the bot")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def robloxunlink(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     try:
@@ -369,6 +390,8 @@ async def robloxunlink(interaction: discord.Interaction):
         await interaction.followup.send(f"❌ Error unlinking: {e}", ephemeral=True)
 
 @bot.tree.command(name="robloxprofile", description="View a member's linked Roblox profile.")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def robloxprofile(interaction: discord.Interaction, member: discord.Member = None):
     target_member = member or interaction.user
     await interaction.response.defer()
@@ -392,6 +415,8 @@ async def robloxprofile(interaction: discord.Interaction, member: discord.Member
 # ═════════════════════════════════════════════════════════════════════════════
 
 @bot.tree.command(name="youtube_check", description="Check any YouTube channel status")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(handle="YouTube handle (e.g., @JaxonRoblo)")
 async def youtube_check(interaction: discord.Interaction, handle: str):
     await interaction.response.defer()
@@ -441,11 +466,14 @@ async def youtube_check(interaction: discord.Interaction, handle: str):
 
 # ── /setyoutube — configure YouTube notifications ────────────────────────────
 @bot.tree.command(name="setyoutube", description="Set the YouTube handle to monitor and where to send notifications")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(
     handle="YouTube handle, e.g. @JaxonRoblo",
     channel="The channel where notifications will be sent"
 )
 @app_commands.checks.has_permissions(manage_guild=True)
+@app_commands.check(require_guild_context)
 async def setyoutube(interaction: discord.Interaction, handle: str, channel: discord.TextChannel):
     global YOUTUBE_HANDLE, YOUTUBE_LIVE_URL, YOUTUBE_CHANNEL_PAGE, _yt_channel_id, _yt_notify_channel_id
     await interaction.response.defer(ephemeral=True)
@@ -471,12 +499,18 @@ async def setyoutube(interaction: discord.Interaction, handle: str, channel: dis
 # ══════════════════════════════════════════════════════════════════════════════
 
 @bot.tree.command(name="hello", description="Get a friendly greeting")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def hello(interaction: discord.Interaction):
     await interaction.response.send_message(f"Hello {interaction.user.mention}! Hope you are having a great day! 😊")
 @bot.tree.command(name="bye", description="Say goodbye")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def bye(interaction: discord.Interaction):
     await interaction.response.send_message(f"Bye {interaction.user.mention}! Hope you have a wonderful day!")
 @bot.tree.command(name="botinfo", description="Show info about this bot")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def botinfo(interaction: discord.Interaction):
     embed = discord.Embed(title="🤖 Bot Info", color=discord.Color.blurple())
     embed.add_field(name="Name", value=bot.user.name, inline=True)
@@ -490,6 +524,9 @@ async def botinfo(interaction: discord.Interaction):
 # SECTION 2 — INFO
 # ═════════════════════════════════════════════════════════════════════════════
 @bot.tree.command(name="serverinfo", description="Show info about this server")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+@app_commands.check(require_guild_context)
 async def serverinfo(interaction: discord.Interaction):
     g = interaction.guild
     embed = discord.Embed(title=f"🏠 {g.name}", color=discord.Color.blurple())
@@ -505,6 +542,8 @@ async def serverinfo(interaction: discord.Interaction):
     embed.set_footer(text=f"ID: {g.id}")
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="avatar", description="Show a member's avatar")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="The member whose avatar to show")
 async def avatar(interaction: discord.Interaction, member: discord.Member = None):
     member = member or interaction.user
@@ -512,7 +551,10 @@ async def avatar(interaction: discord.Interaction, member: discord.Member = None
     embed.set_image(url=member.display_avatar.url)
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="roleinfo", description="Show info about a role")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(role="The role to inspect")
+@app_commands.check(require_guild_context)
 async def roleinfo(interaction: discord.Interaction, role: discord.Role):
     embed = discord.Embed(title=f"🎭 Role: {role.name}", color=role.color)
     embed.add_field(name="ID", value=role.id, inline=True)
@@ -527,6 +569,8 @@ async def roleinfo(interaction: discord.Interaction, role: discord.Role):
 # SECTION 3 — POLLS & DICE
 # ═════════════════════════════════════════════════════════════════════════════
 @bot.tree.command(name="roll", description="Roll dice — e.g. 2d6")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(dice="Dice in NdN format (e.g. 2d6, 1d20). Defaults to 1d6.")
 async def roll(interaction: discord.Interaction, dice: str = "1d6"):
     try:
@@ -547,6 +591,8 @@ async def roll(interaction: discord.Interaction, dice: str = "1d6"):
     else:
         await interaction.response.send_message(f"🎲 Rolled **{dice}**: [{rolls_str}] → Total: **{total}**")
 @bot.tree.command(name="poll", description="Create a quick yes/no poll")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(question="The question to ask")
 async def poll(interaction: discord.Interaction, question: str):
     embed = discord.Embed(title="📊 Poll", description=question, color=discord.Color.blurple())
@@ -556,6 +602,8 @@ async def poll(interaction: discord.Interaction, question: str):
     await msg.add_reaction("👍")
     await msg.add_reaction("👎")
 @bot.tree.command(name="poll_choice", description="Create a poll with up to 4 custom options")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(question="The question", option1="Option 1", option2="Option 2",
                         option3="Option 3 (optional)", option4="Option 4 (optional)")
 async def poll_choice(interaction: discord.Interaction, question: str, option1: str, option2: str,
@@ -574,20 +622,29 @@ async def poll_choice(interaction: discord.Interaction, question: str, option1: 
 # SECTION 4 — WELCOME SYSTEM (owner only)
 # ═════════════════════════════════════════════════════════════════════════════
 @bot.tree.command(name="setwelcome", description="Set the channel for welcome/leave messages (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(channel="The channel to use")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def setwelcome(interaction: discord.Interaction, channel: discord.TextChannel):
     welcome_channels[str(interaction.guild.id)] = str(channel.id)
     save_json(WELCOME_FILE, welcome_channels)
     await interaction.response.send_message(f"✅ Welcome messages will be sent in {channel.mention}.")
 @bot.tree.command(name="clearwelcome", description="Disable welcome messages (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def clearwelcome(interaction: discord.Interaction):
     welcome_channels.pop(str(interaction.guild.id), None)
     save_json(WELCOME_FILE, welcome_channels)
     await interaction.response.send_message("✅ Welcome messages disabled.")
 @bot.tree.command(name="welcometest", description="Preview the welcome message (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def welcometest(interaction: discord.Interaction):
     m = interaction.user
     embed = discord.Embed(
@@ -603,8 +660,11 @@ async def welcometest(interaction: discord.Interaction):
 # SECTION 5 — MODERATION (owner only)
 # ═════════════════════════════════════════════════════════════════════════════
 @bot.tree.command(name="kick", description="Kick a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member to kick", reason="Reason")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def kick(interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
     if member == interaction.user:
         return await interaction.response.send_message("❌ Can't kick yourself.", ephemeral=True)
@@ -613,8 +673,11 @@ async def kick(interaction: discord.Interaction, member: discord.Member, reason:
     await member.kick(reason=reason)
     await interaction.response.send_message(f"👢 **{member.display_name}** kicked. Reason: {reason}")
 @bot.tree.command(name="ban", description="Ban a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member to ban", reason="Reason")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def ban(interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
     if member == interaction.user:
         return await interaction.response.send_message("❌ Can't ban yourself.", ephemeral=True)
@@ -627,8 +690,11 @@ async def ban(interaction: discord.Interaction, member: discord.Member, reason: 
     await member.ban(reason=reason)
     await interaction.response.send_message(f"🔨 **{member.display_name}** banned. Reason: {reason}")
 @bot.tree.command(name="softban", description="Ban then immediately unban a member to delete their messages (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member to softban", reason="Reason")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def softban(interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
     if member.top_role >= interaction.guild.me.top_role:
         return await interaction.response.send_message("❌ I can't softban that member.", ephemeral=True)
@@ -636,8 +702,11 @@ async def softban(interaction: discord.Interaction, member: discord.Member, reas
     await interaction.guild.unban(member, reason="Softban unban")
     await interaction.response.send_message(f"🧹 **{member.display_name}** softbanned (messages deleted, not permanently banned).")
 @bot.tree.command(name="unban", description="Unban a user by ID (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(user_id="Discord user ID")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def unban(interaction: discord.Interaction, user_id: str):
     try:
         uid = int(user_id)
@@ -650,7 +719,10 @@ async def unban(interaction: discord.Interaction, user_id: str):
     except discord.NotFound:
         await interaction.response.send_message("❌ User not found or not banned.", ephemeral=True)
 @bot.tree.command(name="banlist", description="Show all banned users (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def banlist(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     bans = [entry async for entry in interaction.guild.bans()]
@@ -662,22 +734,31 @@ async def banlist(interaction: discord.Interaction):
         embed.set_footer(text=f"Showing 20 of {len(bans)}")
     await interaction.followup.send(embed=embed, ephemeral=True)
 @bot.tree.command(name="timeout", description="Timeout a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member to timeout", minutes="Duration in minutes (1–40320)")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def timeout(interaction: discord.Interaction, member: discord.Member, minutes: int = 5):
     if minutes < 1 or minutes > 40320:
         return await interaction.response.send_message("❌ Duration must be 1–40320 minutes.", ephemeral=True)
     await member.timeout(datetime.timedelta(minutes=minutes))
     await interaction.response.send_message(f"⏱️ **{member.display_name}** timed out for {minutes} minute(s).")
 @bot.tree.command(name="untimeout", description="Remove a timeout from a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member to un-timeout")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def untimeout(interaction: discord.Interaction, member: discord.Member):
     await member.timeout(None)
     await interaction.response.send_message(f"✅ Timeout removed from **{member.display_name}**.")
 @bot.tree.command(name="clear", description="Delete messages from this channel (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(amount="Number of messages to delete (1–100)")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def clear(interaction: discord.Interaction, amount: int = 10):
     if amount < 1 or amount > 100:
         return await interaction.response.send_message("❌ Amount must be 1–100.", ephemeral=True)
@@ -685,8 +766,11 @@ async def clear(interaction: discord.Interaction, amount: int = 10):
     deleted = await interaction.channel.purge(limit=amount)
     await interaction.followup.send(f"🧹 Deleted {len(deleted)} message(s).", ephemeral=True)
 @bot.tree.command(name="slowmode", description="Set slowmode on this channel (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(seconds="Slowmode delay in seconds (0 to disable, max 21600)")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def slowmode(interaction: discord.Interaction, seconds: int = 0):
     if seconds < 0 or seconds > 21600:
         return await interaction.response.send_message("❌ Must be 0–21600 seconds.", ephemeral=True)
@@ -696,8 +780,11 @@ async def slowmode(interaction: discord.Interaction, seconds: int = 0):
     else:
         await interaction.response.send_message(f"🐢 Slowmode set to **{seconds}** second(s).")
 @bot.tree.command(name="lock", description="Lock this channel so members can't send messages (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(reason="Reason for locking")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def lock(interaction: discord.Interaction, reason: str = "No reason provided"):
     overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
     overwrite.send_messages = False
@@ -705,7 +792,10 @@ async def lock(interaction: discord.Interaction, reason: str = "No reason provid
     embed = discord.Embed(title="🔒 Channel Locked", description=f"Reason: {reason}", color=discord.Color.red())
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="unlock", description="Unlock this channel (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def unlock(interaction: discord.Interaction):
     overwrite = interaction.channel.overwrites_for(interaction.guild.default_role)
     overwrite.send_messages = None
@@ -713,8 +803,11 @@ async def unlock(interaction: discord.Interaction):
     embed = discord.Embed(title="🔓 Channel Unlocked", color=discord.Color.green())
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="nick", description="Change a member's nickname (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="The member", nickname="New nickname (leave blank to reset)")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def nick(interaction: discord.Interaction, member: discord.Member, nickname: str = None):
     await member.edit(nick=nickname)
     if nickname:
@@ -722,24 +815,33 @@ async def nick(interaction: discord.Interaction, member: discord.Member, nicknam
     else:
         await interaction.response.send_message(f"✅ Nickname reset for {member.mention}.")
 @bot.tree.command(name="addrole", description="Add a role to a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="The member", role="The role to add")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def addrole(interaction: discord.Interaction, member: discord.Member, role: discord.Role):
     if role in member.roles:
         return await interaction.response.send_message(f"❌ {member.mention} already has {role.mention}.", ephemeral=True)
     await member.add_roles(role)
     await interaction.response.send_message(f"✅ Added {role.mention} to {member.mention}.")
 @bot.tree.command(name="removerole", description="Remove a role from a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="The member", role="The role to remove")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def removerole(interaction: discord.Interaction, member: discord.Member, role: discord.Role):
     if role not in member.roles:
         return await interaction.response.send_message(f"❌ {member.mention} doesn't have {role.mention}.", ephemeral=True)
     await member.remove_roles(role)
     await interaction.response.send_message(f"✅ Removed {role.mention} from {member.mention}.")
 @bot.tree.command(name="announce", description="Send an announcement embed (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(message="The announcement text", channel="Channel to send it in (defaults to current)")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def announce(interaction: discord.Interaction, message: str, channel: discord.TextChannel = None):
     ch = channel or interaction.channel
     embed = discord.Embed(title="📢 Announcement", description=message, color=discord.Color.gold())
@@ -751,15 +853,21 @@ async def announce(interaction: discord.Interaction, message: str, channel: disc
 # SECTION 6 — WARNING SYSTEM (owner only)
 # ═════════════════════════════════════════════════════════════════════════════
 @bot.tree.command(name="setwarnrole", description="Set the role assigned to warned members (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(role="The warning role")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def setwarnrole(interaction: discord.Interaction, role: discord.Role):
     warn_roles[str(interaction.guild.id)] = str(role.id)
     save_json(WARN_ROLES_FILE, warn_roles)
     await interaction.response.send_message(f"✅ Warned members will receive {role.mention}.")
 @bot.tree.command(name="warn", description="Warn a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member to warn", reason="Reason")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def warn(interaction: discord.Interaction, member: discord.Member, reason: str = "No reason provided"):
     if member.bot:
         return await interaction.response.send_message("❌ Can't warn a bot.", ephemeral=True)
@@ -794,7 +902,10 @@ async def warn(interaction: discord.Interaction, member: discord.Member, reason:
     except discord.Forbidden:
         pass
 @bot.tree.command(name="warnings", description="View a member's warnings")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="The member to check")
+@app_commands.check(require_guild_context)
 async def warnings(interaction: discord.Interaction, member: discord.Member):
     gid, uid = str(interaction.guild.id), str(member.id)
     entries = warnings_data.get(gid, {}).get(uid, [])
@@ -806,8 +917,11 @@ async def warnings(interaction: discord.Interaction, member: discord.Member):
     embed.set_thumbnail(url=member.display_avatar.url)
     await interaction.response.send_message(embed=embed, ephemeral=True)
 @bot.tree.command(name="clearwarnings", description="Clear all warnings for a member (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member to clear")
 @app_commands.check(is_owner)
+@app_commands.check(require_guild_context)
 async def clearwarnings(interaction: discord.Interaction, member: discord.Member):
     gid, uid = str(interaction.guild.id), str(member.id)
     warnings_data.get(gid, {}).pop(uid, None)
@@ -828,10 +942,14 @@ async def clearwarnings(interaction: discord.Interaction, member: discord.Member
 # SECTION 7 — ENTERTAINMENT
 # ═════════════════════════════════════════════════════════════════════════════
 @bot.tree.command(name="coinflip", description="Flip a coin")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def coinflip(interaction: discord.Interaction):
     result = random.choice(["Heads 🪙", "Tails 🪙"])
     await interaction.response.send_message(f"**{result}!**")
 @bot.tree.command(name="8ball", description="Ask the magic 8-ball a question")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(question="Your yes/no question")
 async def eightball(interaction: discord.Interaction, question: str):
     responses = [
@@ -847,6 +965,8 @@ async def eightball(interaction: discord.Interaction, question: str):
     embed.add_field(name="Answer", value=random.choice(responses), inline=False)
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="joke", description="Get a random joke")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def joke(interaction: discord.Interaction):
     jokes = [
         ("Why don't scientists trust atoms?", "Because they make up everything!"),
@@ -871,6 +991,8 @@ async def joke(interaction: discord.Interaction):
     embed.add_field(name="Punchline", value=punchline, inline=False)
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="fact", description="Get a random fun fact")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def fact(interaction: discord.Interaction):
     facts = [
         "Honey never expires. Archaeologists have found 3,000-year-old honey in Egyptian tombs.",
@@ -894,6 +1016,8 @@ async def fact(interaction: discord.Interaction):
     embed = discord.Embed(title="🧠 Fun Fact", description=random.choice(facts), color=discord.Color.teal())
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="rps", description="Play Rock Paper Scissors against the bot")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(choice="Your choice")
 @app_commands.choices(choice=[
     app_commands.Choice(name="Rock 🪨", value="rock"),
@@ -920,6 +1044,8 @@ async def rps(interaction: discord.Interaction, choice: app_commands.Choice[str]
     embed.add_field(name="Result", value=result, inline=False)
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="choose", description="Let the bot choose between options for you")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(options="Comma-separated options e.g. pizza, sushi, tacos")
 async def choose(interaction: discord.Interaction, options: str):
     choices = [o.strip() for o in options.split(",") if o.strip()]
@@ -927,12 +1053,16 @@ async def choose(interaction: discord.Interaction, options: str):
         return await interaction.response.send_message("❌ Provide at least 2 comma-separated options.", ephemeral=True)
     await interaction.response.send_message(f"🎯 I choose: **{random.choice(choices)}**")
 @bot.tree.command(name="rate", description="Let the bot rate something out of 10")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(thing="What to rate")
 async def rate(interaction: discord.Interaction, thing: str):
     score = random.randint(0, 10)
     bar = "█" * score + "░" * (10 - score)
     await interaction.response.send_message(f"📊 I rate **{thing}** a **{score}/10**\n`{bar}`")
 @bot.tree.command(name="ship", description="Check the compatibility between two members")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(user1="First person", user2="Second person")
 async def ship(interaction: discord.Interaction, user1: discord.Member, user2: discord.Member):
     score = random.randint(0, 100)
@@ -951,6 +1081,8 @@ async def ship(interaction: discord.Interaction, user1: discord.Member, user2: d
     embed.add_field(name="Verdict", value=verdict, inline=False)
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="roast", description="Roast a member (all in good fun!)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to roast")
 async def roast(interaction: discord.Interaction, member: discord.Member):
     roasts = [
@@ -967,6 +1099,8 @@ async def roast(interaction: discord.Interaction, member: discord.Member):
     ]
     await interaction.response.send_message(random.choice(roasts))
 @bot.tree.command(name="compliment", description="Compliment a member")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to compliment")
 async def compliment(interaction: discord.Interaction, member: discord.Member):
     compliments = [
@@ -981,15 +1115,21 @@ async def compliment(interaction: discord.Interaction, member: discord.Member):
     ]
     await interaction.response.send_message(random.choice(compliments))
 @bot.tree.command(name="mock", description="Convert text to SpOnGeBoB mocking style")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(text="Text to mock")
 async def mock(interaction: discord.Interaction, text: str):
     result = "".join(c.upper() if i % 2 == 0 else c.lower() for i, c in enumerate(text))
     await interaction.response.send_message(f"🧽 {result}")
 @bot.tree.command(name="reverse", description="Reverse some text")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(text="Text to reverse")
 async def reverse(interaction: discord.Interaction, text: str):
     await interaction.response.send_message(f"🔄 {text[::-1]}")
 @bot.tree.command(name="would_you_rather", description="Get a random would-you-rather question")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def would_you_rather(interaction: discord.Interaction):
     questions = [
         ("be able to fly", "be invisible"),
@@ -1014,6 +1154,8 @@ async def would_you_rather(interaction: discord.Interaction):
     await msg.add_reaction("🅰️")
     await msg.add_reaction("🅱️")
 @bot.tree.command(name="trivia", description="Get a random trivia question")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def trivia(interaction: discord.Interaction):
     questions = [
         ("What planet is known as the Red Planet?", "Mars"),
@@ -1037,6 +1179,8 @@ async def trivia(interaction: discord.Interaction):
     reveal = discord.Embed(title="✅ Answer", description=f"**{a}**", color=discord.Color.green())
     await interaction.followup.send(embed=reveal)
 @bot.tree.command(name="number_guess", description="Try to guess a number between 1 and 10")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(guess="Your guess (1–10)")
 async def number_guess(interaction: discord.Interaction, guess: int):
     if guess < 1 or guess > 10:
@@ -1047,6 +1191,8 @@ async def number_guess(interaction: discord.Interaction, guess: int):
     else:
         await interaction.response.send_message(f"❌ Wrong! The number was **{answer}**. Better luck next time!")
 @bot.tree.command(name="slots", description="Play the slot machine!")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def slots(interaction: discord.Interaction):
     symbols = ["🍒","🍋","🍊","🍇","⭐","💎","7️⃣"]
     s = [random.choice(symbols) for _ in range(3)]
@@ -1066,6 +1212,8 @@ async def slots(interaction: discord.Interaction):
     embed.add_field(name="Outcome", value=outcome, inline=False)
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="pp", description="Check someone's pp size 👀")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to check (defaults to you)")
 async def pp(interaction: discord.Interaction, member: discord.Member = None):
     member = member or interaction.user
@@ -1073,6 +1221,8 @@ async def pp(interaction: discord.Interaction, member: discord.Member = None):
     bar = "8" + "=" * size + "D"
     await interaction.response.send_message(f"📏 **{member.display_name}'s pp:**\n`{bar}`\n*{size} inches*")
 @bot.tree.command(name="iq", description="Check someone's IQ")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to test (defaults to you)")
 async def iq(interaction: discord.Interaction, member: discord.Member = None):
     member = member or interaction.user
@@ -1091,6 +1241,8 @@ async def iq(interaction: discord.Interaction, member: discord.Member = None):
         verdict = "👽 Galaxy brain. Are you even human?"
     await interaction.response.send_message(f"🧠 **{member.display_name}'s IQ: {score}** — {verdict}")
 @bot.tree.command(name="sus", description="How sus is someone?")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to check")
 async def sus(interaction: discord.Interaction, member: discord.Member = None):
     member = member or interaction.user
@@ -1106,6 +1258,8 @@ async def sus(interaction: discord.Interaction, member: discord.Member = None):
         verdict = "✅ Not sus at all."
     await interaction.response.send_message(f"📡 **{member.display_name}** sus level: **{level}%**\n{bar}\n{verdict}")
 @bot.tree.command(name="hug", description="Hug a member")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to hug")
 async def hug(interaction: discord.Interaction, member: discord.Member):
     messages = [
@@ -1115,6 +1269,8 @@ async def hug(interaction: discord.Interaction, member: discord.Member):
     ]
     await interaction.response.send_message(random.choice(messages))
 @bot.tree.command(name="slap", description="Slap a member")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to slap")
 async def slap(interaction: discord.Interaction, member: discord.Member):
     messages = [
@@ -1124,6 +1280,8 @@ async def slap(interaction: discord.Interaction, member: discord.Member):
     ]
     await interaction.response.send_message(random.choice(messages))
 @bot.tree.command(name="pat", description="Pat a member on the head")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to pat")
 async def pat(interaction: discord.Interaction, member: discord.Member):
     messages = [
@@ -1133,10 +1291,14 @@ async def pat(interaction: discord.Interaction, member: discord.Member):
     ]
     await interaction.response.send_message(random.choice(messages))
 @bot.tree.command(name="clap", description="Add claps between every word 👏")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(text="Text to clappify")
 async def clap(interaction: discord.Interaction, text: str):
     await interaction.response.send_message("👏 " + " 👏 ".join(text.split()) + " 👏")
 @bot.tree.command(name="emojify", description="Convert your text to emoji letters")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(text="Text to emojify")
 async def emojify(interaction: discord.Interaction, text: str):
     mapping = {c: f":regional_indicator_{c}:" for c in "abcdefghijklmnopqrstuvwxyz"}
@@ -1147,6 +1309,8 @@ async def emojify(interaction: discord.Interaction, text: str):
         return await interaction.response.send_message("❌ Text too long to emojify.", ephemeral=True)
     await interaction.response.send_message(result)
 @bot.tree.command(name="quote", description="Get a random motivational quote")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def quote(interaction: discord.Interaction):
     quotes = [
         ("The only way to do great work is to love what you do.", "Steve Jobs"),
@@ -1170,6 +1334,8 @@ async def quote(interaction: discord.Interaction):
     embed.set_footer(text=f"— {author}")
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="pickup", description="Get a random pickup line")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def pickup(interaction: discord.Interaction):
     lines = [
         "Are you a magician? Because whenever I look at you, everyone else disappears.",
@@ -1187,6 +1353,8 @@ async def pickup(interaction: discord.Interaction):
     ]
     await interaction.response.send_message(f"💘 {random.choice(lines)}")
 @bot.tree.command(name="dare", description="Get a random dare")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def dare(interaction: discord.Interaction):
     dares = [
         "Send the last photo in your camera roll to this chat.",
@@ -1207,6 +1375,8 @@ async def dare(interaction: discord.Interaction):
     embed = discord.Embed(title="🎯 Dare", description=random.choice(dares), color=discord.Color.red())
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="truth", description="Get a random truth question")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def truth(interaction: discord.Interaction):
     truths = [
         "What's the most embarrassing thing you've ever done?",
@@ -1227,6 +1397,8 @@ async def truth(interaction: discord.Interaction):
     embed = discord.Embed(title="💬 Truth", description=random.choice(truths), color=discord.Color.blue())
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="fortune", description="Get a fortune cookie message")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def fortune(interaction: discord.Interaction):
     fortunes = [
         "A beautiful, smart, and loving person will be coming into your life. 🍀",
@@ -1247,6 +1419,8 @@ async def fortune(interaction: discord.Interaction):
     embed = discord.Embed(title="🥠 Fortune Cookie", description=random.choice(fortunes), color=discord.Color.orange())
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="hack", description="Fake hack someone 💀")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to 'hack'")
 async def hack(interaction: discord.Interaction, member: discord.Member = None):
     target = member.display_name if member else "the mainframe"
@@ -1281,6 +1455,8 @@ async def hack(interaction: discord.Interaction, member: discord.Member = None):
     await asyncio.sleep(0.6)
     await msg.edit(content=f"`███████████████████████████████████████████████████████████████████ 100%`\n✅ **Hack complete.** I now know everything about **{target}**. 😈")
 @bot.tree.command(name="passwordgen", description="Generate a random strong password")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(length="Password length (8–32, default 16)")
 async def passwordgen(interaction: discord.Interaction, length: int = 16):
     if length < 8 or length > 32:
@@ -1290,6 +1466,8 @@ async def passwordgen(interaction: discord.Interaction, length: int = 16):
     password = "".join(random.choice(chars) for _ in range(length))
     await interaction.response.send_message(f"🔑 Your password: `{password}`\n*(Keep this private!)*", ephemeral=True)
 @bot.tree.command(name="ascii", description="Convert text into big ASCII art letters")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(text="Text to convert (keep it short!)")
 async def ascii_art(interaction: discord.Interaction, text: str):
     if len(text) > 10:
@@ -1317,6 +1495,8 @@ async def ascii_art(interaction: discord.Interaction, text: str):
     result = "".join(lines1) + "\n" + "".join(lines2)
     await interaction.response.send_message(f"```\n{result}\n```")
 @bot.tree.command(name="decode", description="Decode text from various formats")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(text="Text to decode", style="Encoding format")
 @app_commands.choices(style=[
     app_commands.Choice(name="Base64", value="base64"),
@@ -1333,6 +1513,8 @@ async def decode(interaction: discord.Interaction, text: str, style: app_command
     except Exception:
         await interaction.response.send_message("❌ Couldn't decode that. Make sure the format is correct.", ephemeral=True)
 @bot.tree.command(name="encode", description="Encode text into various formats")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(text="Text to encode", style="Encoding format")
 @app_commands.choices(style=[
     app_commands.Choice(name="Base64", value="base64"),
@@ -1348,6 +1530,8 @@ async def encode(interaction: discord.Interaction, text: str, style: app_command
         return await interaction.response.send_message("❌ Result too long to display.", ephemeral=True)
     await interaction.response.send_message(f"🔒 Encoded: `{result}`")
 @bot.tree.command(name="typerace", description="Get a random sentence to copy as fast as you can!")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def typerace(interaction: discord.Interaction):
     sentences = [
         "The quick brown fox jumps over the lazy dog.",
@@ -1365,6 +1549,8 @@ async def typerace(interaction: discord.Interaction):
     embed.set_footer(text="First one to type it correctly wins!")
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="roll_stats", description="Roll D&D-style character stats (6x 4d6 drop lowest)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def roll_stats(interaction: discord.Interaction):
     stat_names = ["STR","DEX","CON","INT","WIS","CHA"]
     stats = []
@@ -1379,6 +1565,8 @@ async def roll_stats(interaction: discord.Interaction):
     embed.set_footer(text=f"Total: {sum(stats)} | Average: {sum(stats)//6}")
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="love_letter", description="Generate a random love letter for someone")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Who to send it to")
 async def love_letter(interaction: discord.Interaction, member: discord.Member):
     openers = ["My dearest","Beloved","Darling","My sweet","O radiant"]
@@ -1394,6 +1582,8 @@ async def love_letter(interaction: discord.Interaction, member: discord.Member):
     embed = discord.Embed(title="💌 Love Letter", description=letter, color=discord.Color.pink())
     await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="battle", description="Two members battle it out!")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(opponent="Who to battle")
 async def battle(interaction: discord.Interaction, opponent: discord.Member):
     if opponent == interaction.user:
@@ -1473,6 +1663,8 @@ async def _load_roblox_token(discord_id: int) -> str | None:
 
 # ── /roblox <username> — public profile lookup ────────────────────────────────
 @bot.tree.command(name="roblox", description="Look up a Roblox user's profile and avatar")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username to search")
 async def roblox_lookup(interaction: discord.Interaction, username: str):
     await interaction.response.defer()
@@ -1537,6 +1729,8 @@ async def roblox_lookup(interaction: discord.Interaction, username: str):
 
 # ── /robloxlink — start OAuth flow ────────────────────────────────────────────
 @bot.tree.command(name="robloxannounce", description="Post an announcement/shout to your Roblox group (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(message="The announcement message to post")
 @app_commands.check(is_owner)
 async def roblox_announce(interaction: discord.Interaction, message: str):
@@ -1565,6 +1759,8 @@ async def roblox_announce(interaction: discord.Interaction, message: str):
 
 # ── /robloxrole — give a Roblox group role by username ───────────────────────
 @bot.tree.command(name="robloxrole", description="Give a Roblox group role to a user by their Roblox username (owner only)")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username of the target user", rolename="Exact name of the group role to assign")
 @app_commands.check(is_owner)
 async def roblox_role(interaction: discord.Interaction, username: str, rolename: str):
@@ -1626,6 +1822,8 @@ async def roblox_role(interaction: discord.Interaction, username: str, rolename:
 
 # ── /robloxroles — list all roles in the group ───────────────────────────────
 @bot.tree.command(name="robloxroles", description="List all roles in your configured Roblox group")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def roblox_roles(interaction: discord.Interaction):
     await interaction.response.defer()
     if ROBLOX_GROUP_ID.startswith("YOUR_"):
@@ -1655,6 +1853,8 @@ async def roblox_roles(interaction: discord.Interaction):
 
 # ── /robloxgame <name> — search Roblox games ─────────────────────────────────
 @bot.tree.command(name="robloxgame", description="Search for a Roblox game and show its info")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(name="Name of the Roblox game to search for")
 async def roblox_game(interaction: discord.Interaction, name: str):
     await interaction.response.defer()
@@ -1735,6 +1935,8 @@ async def roblox_game(interaction: discord.Interaction, name: str):
 
 # ── /robloxstatus — live Roblox service health ────────────────────────────────
 @bot.tree.command(name="robloxstatus", description="Check Roblox's live service status")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def roblox_status(interaction: discord.Interaction):
     await interaction.response.defer()
 
@@ -1818,6 +2020,8 @@ async def roblox_status(interaction: discord.Interaction):
 
 # ── /robloxavatar <username> — full body avatar render ────────────────────────
 @bot.tree.command(name="robloxavatar", description="Show a Roblox user's full body avatar")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username")
 async def roblox_avatar(interaction: discord.Interaction, username: str):
     await interaction.response.defer()
@@ -1875,6 +2079,8 @@ async def roblox_avatar(interaction: discord.Interaction, username: str):
 
 # ── /robloxbadges <username> — recent badges ─────────────────────────────────
 @bot.tree.command(name="robloxbadges", description="Show a Roblox user's recently earned badges")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username")
 async def roblox_badges(interaction: discord.Interaction, username: str):
     await interaction.response.defer()
@@ -1918,6 +2124,8 @@ async def roblox_badges(interaction: discord.Interaction, username: str):
 
 # ── /robloxfriends <username> — friends list ─────────────────────────────────
 @bot.tree.command(name="robloxfriends", description="Show a Roblox user's friends")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username")
 async def roblox_friends(interaction: discord.Interaction, username: str):
     await interaction.response.defer()
@@ -1964,6 +2172,8 @@ async def roblox_friends(interaction: discord.Interaction, username: str):
 
 # ── /robloxgroup <name> — group lookup ───────────────────────────────────────
 @bot.tree.command(name="robloxgroup", description="Look up a Roblox group by name")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(name="Group name to search")
 async def roblox_group_lookup(interaction: discord.Interaction, name: str):
     await interaction.response.defer()
@@ -2021,6 +2231,8 @@ async def roblox_group_lookup(interaction: discord.Interaction, name: str):
 
 # ── /robloxpresence <username> — what is a user doing right now ───────────────
 @bot.tree.command(name="robloxpresence", description="Check what a Roblox user is currently doing")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username")
 async def roblox_presence(interaction: discord.Interaction, username: str):
     await interaction.response.defer()
@@ -2091,6 +2303,8 @@ async def roblox_presence(interaction: discord.Interaction, username: str):
 
 # ── /robloxitem <name> — catalog item search ──────────────────────────────────
 @bot.tree.command(name="robloxitem", description="Search the Roblox catalog for an item")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(name="Item name to search")
 async def roblox_item(interaction: discord.Interaction, name: str):
     await interaction.response.defer()
@@ -2156,6 +2370,8 @@ async def roblox_item(interaction: discord.Interaction, name: str):
 
 # ── /robloxgroups <username> — groups a user belongs to ──────────────────────
 @bot.tree.command(name="robloxgroups", description="List the Roblox groups a user is in")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username")
 async def roblox_user_groups(interaction: discord.Interaction, username: str):
     await interaction.response.defer()
@@ -2204,6 +2420,8 @@ async def roblox_user_groups(interaction: discord.Interaction, username: str):
 
 # ── /robloxrap <username> — collectibles & RAP ────────────────────────────────
 @bot.tree.command(name="robloxrap", description="Show a Roblox user's limited items and total RAP")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(username="Roblox username")
 async def roblox_rap(interaction: discord.Interaction, username: str):
     await interaction.response.defer()
@@ -2257,6 +2475,8 @@ async def roblox_rap(interaction: discord.Interaction, username: str):
 
 # ── /robloxserver <game name> — active game servers ───────────────────────────
 @bot.tree.command(name="robloxserver", description="Show active servers for a Roblox game")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(game="Roblox game name to search")
 async def roblox_server(interaction: discord.Interaction, game: str):
     await interaction.response.defer()
@@ -2503,9 +2723,12 @@ async def application_autocomplete(interaction: discord.Interaction, current: st
     ][:25]
 
 @bot.tree.command(name="send-application", description="Send an application form to a channel")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(application="Application to send", channel="Optional channel override")
 @app_commands.autocomplete(application=application_autocomplete)
 @app_commands.checks.has_permissions(manage_guild=True)
+@app_commands.check(require_guild_context)
 async def send_application(interaction: discord.Interaction, application: str, channel: discord.TextChannel | None = None):
     selected = _find_application(interaction.guild.id, application) if interaction.guild else None
     if not selected:
@@ -2716,11 +2939,14 @@ class TicketPanelView(discord.ui.View):
 
 
 @bot.tree.command(name="ticket-setup", description="Send a ticket panel to a channel")
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(
     channel="Channel to post the ticket panel in",
     role="Role that can see and manage all tickets",
 )
 @app_commands.checks.has_permissions(manage_guild=True)
+@app_commands.check(require_guild_context)
 async def ticket_setup(interaction: discord.Interaction, channel: discord.TextChannel, role: discord.Role):
     await interaction.response.defer(ephemeral=True)
 

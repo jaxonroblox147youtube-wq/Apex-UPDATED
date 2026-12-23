@@ -110,6 +110,8 @@ class MyBot(commands.Bot):
                 )
 
 bot = MyBot()
+moderation_group = app_commands.Group(name="moderation", description="Moderation tools and safety reports")
+game_group = app_commands.Group(name="game", description="Quick games to play in Discord")
 
 @tasks.loop(seconds=30)
 async def write_stats():
@@ -1596,7 +1598,7 @@ async def clearwarnings(interaction: discord.Interaction, member: discord.Member
     await interaction.response.send_message(f"✅ Warnings cleared for **{member.display_name}**.{role_text} Case `#{case_id}`.", ephemeral=True)
 
 
-@bot.tree.command(name="unwarn", description="Remove one warning from a member")
+@moderation_group.command(name="unwarn", description="Remove one warning from a member")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member whose warning should be removed", warning_number="Warning number shown by /warnings")
@@ -1636,7 +1638,7 @@ async def unwarn(interaction: discord.Interaction, member: discord.Member, warni
     await interaction.response.send_message(f"✅ Removed warning #{warning_number} from **{member.display_name}**.{role_text} Case `#{case_id}`.", ephemeral=True)
 
 
-@bot.tree.command(name="set-mod-log", description="Choose a channel for moderation case logs")
+@moderation_group.command(name="set-mod-log", description="Choose a channel for moderation case logs")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(channel="Private staff channel for case logs")
@@ -1656,7 +1658,7 @@ async def set_mod_log(interaction: discord.Interaction, channel: discord.TextCha
     await interaction.response.send_message(f"✅ Moderation cases will be logged in {channel.mention}.", ephemeral=True)
 
 
-@bot.tree.command(name="mod-case", description="View a recent moderation case")
+@moderation_group.command(name="mod-case", description="View a recent moderation case")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(case_number="Case number from the moderation log")
@@ -1676,7 +1678,7 @@ async def mod_case(interaction: discord.Interaction, case_number: int):
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-@bot.tree.command(name="purge-user", description="Remove recent messages from one member in this channel")
+@moderation_group.command(name="purge-user", description="Remove recent messages from one member in this channel")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member whose messages to remove", amount="Maximum messages to scan (1–1000)")
@@ -1692,7 +1694,7 @@ async def purge_user(interaction: discord.Interaction, member: discord.Member, a
     await interaction.followup.send(f"🧹 Deleted {len(deleted)} message(s) from **{member.display_name}**. Case `#{case_id}`.", ephemeral=True)
 
 
-@bot.tree.command(name="automod-status", description="Show this server's saved Apex AutoMod settings")
+@moderation_group.command(name="automod-status", description="Show this server's saved Apex AutoMod settings")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.checks.has_permissions(manage_guild=True)
@@ -1712,7 +1714,7 @@ async def automod_status(interaction: discord.Interaction):
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-@bot.tree.command(name="report", description="Privately report a member to the server moderators")
+@moderation_group.command(name="report", description="Privately report a member to the server moderators")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 @app_commands.describe(member="Member you want to report", reason="What happened? Keep it brief and factual")
@@ -1741,6 +1743,9 @@ async def report_member(interaction: discord.Interaction, member: discord.Member
         return await interaction.response.send_message("I can't post in the configured moderation log channel. Ask a moderator to check my channel permissions.", ephemeral=True)
     report_cooldowns[cooldown_key] = now
     await interaction.response.send_message("✅ Your report was sent privately to the server's moderation log.", ephemeral=True)
+
+
+bot.tree.add_command(moderation_group)
 
 # ═════════════════════════════════════════════════════════════════════════════
 # SECTION 7 — ENTERTAINMENT
@@ -1817,7 +1822,7 @@ class TicTacToeView(discord.ui.View):
                 pass
 
 
-@bot.tree.command(name="tictactoe", description="Play a quick game of Tic-Tac-Toe against Apex")
+@game_group.command(name="tictactoe", description="Play a quick game of Tic-Tac-Toe against Apex")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def tictactoe(interaction: discord.Interaction):
@@ -1860,7 +1865,7 @@ class QuizView(discord.ui.View):
                 pass
 
 
-@bot.tree.command(name="quiz", description="Answer a quick multiple-choice trivia question")
+@game_group.command(name="quiz", description="Answer a quick multiple-choice trivia question")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def quiz(interaction: discord.Interaction):
@@ -1878,6 +1883,9 @@ async def quiz(interaction: discord.Interaction):
     view = QuizView(interaction.user.id, choices, correct_index)
     await interaction.response.send_message(f"🧠 **Quick quiz**\n{question}\n\nPick an answer:", view=view, ephemeral=True)
     view.message = await interaction.original_response()
+
+
+bot.tree.add_command(game_group)
 
 
 @bot.tree.command(name="coinflip", description="Flip a coin")

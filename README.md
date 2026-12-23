@@ -25,15 +25,15 @@ The bot uses `discord.py` 2.4 or newer, `aiohttp`, and `flask` from `requirement
 
 ## Moderation and safety
 
-Moderation commands use Discord permissions and role hierarchy checks. The bot includes kick, ban, softban, unban, timeout, channel slowmode/lock controls, role changes, warnings, message cleanup, and moderation case history. Actions create numbered cases, and `/mod-case` lets staff with **View Audit Log** inspect a case.
+Moderation commands use Discord permissions and role hierarchy checks. The bot includes kick, ban, softban, unban, timeout, channel slowmode/lock controls, role changes, warnings, message cleanup, and moderation case history. Actions create numbered cases; staff can use `/moderation mod-case` with **View Audit Log** to inspect one.
 
-Run `/set-mod-log` and select a channel hidden from `@everyone` to enable case logs and private member reports. The bot needs **View Channel**, **Send Messages**, and **Embed Links** in that channel.
+Run `/moderation set-mod-log` and select a channel hidden from `@everyone` to enable case logs and private member reports. Other safety tools are `/moderation unwarn`, `/moderation purge-user`, `/moderation automod-status`, and `/moderation report`. The bot needs **View Channel**, **Send Messages**, and **Embed Links** in the staff channel.
 
-The existing dashboard stores per-server word filter, anti-spam, and anti-link settings in `automod_settings.json`. These checks start disabled. Enable the protections you want in the dashboard; `/automod-status` shows the saved settings and `/deploy-rules` publishes or updates the configured word filter as a Discord AutoMod rule. Run `/deploy-rules` again after disabling the dashboard word filter to disable its native rule too. Message filtering needs **View Channel**, **Manage Messages**, and the Message Content intent.
+The existing dashboard stores per-server word filter, anti-spam, and anti-link settings in `automod_settings.json`. These checks start disabled. Enable the protections you want in the dashboard; `/moderation automod-status` shows the saved settings and `/deploy-rules` publishes or updates the configured word filter as a Discord AutoMod rule. Run `/deploy-rules` again after disabling the dashboard word filter to disable its native rule too. Message filtering needs **View Channel**, **Manage Messages**, and the Message Content intent.
 
 ## Entertainment
 
-The bot includes social prompts, trivia, dice, and other existing fun commands, plus playable Tic-Tac-Toe and a private multiple-choice quiz. In Discord, type `/` and search for a command to see its options.
+The bot includes social prompts, trivia, dice, and other existing fun commands, plus `/game tictactoe` and a private `/game quiz`. Related moderation and game commands are grouped to stay within Discord's slash-command registration limit. In Discord, type `/` and search for a command to see its options.
 
 ## Bot permissions
 
